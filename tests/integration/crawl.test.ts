@@ -70,6 +70,10 @@ describe.skipIf(!hasDb)("crawl -> verify -> classify -> people (fixture sites, s
     ]);
     return { b: b!.id, l: l!.id, phone };
   }
+  const manualStatus = async (locationId: number, v: string) => {
+    const { manualEdit } = await import("@/lib/manual");
+    expect((await manualEdit(s.db, { entityType: "location", field: "status" }, locationId, v)).ok).toBe(true);
+  };
   const run = async (id: number, url: string) => {
     const ctx = (await loadContext(s.db, id))!;
     return applySite(s.db, ctx, await crawlSite(fetcher(), url));
@@ -123,6 +127,26 @@ describe.skipIf(!hasDb)("crawl -> verify -> classify -> people (fixture sites, s
     const sum = await run(c.b, `${base}/closed/`);
     expect(sum.status).toBe("closed");
     expect((await s.db.select().from(locations).where(eq(locations.id, c.l)))[0]?.status).toBe("closed");
+  });
+
+  it("a booking/gift-card/link page as website sets needs_website and does not guess a domain", async () => {
+    const b = await seed("Booking Only Spa", { website: "https://patient.prospyrmed.com/gift-card/abc", address: "6 Book St", postcode: "78708" });
+    const { ownDomain } = await import("@/lib/normalize");
+    expect(ownDomain("https://patient.prospyrmed.com/gift-card/abc")).toBeNull();
+    const sum = await applySite(s.db, (await loadContext(s.db, b.b))!, null, "platform");
+    expect(sum.status).toBe("needs_website");
+    expect((await s.db.select().from(locations).where(eq(locations.id, b.l)))[0]?.status).toBe("needs_website");
+    expect((await s.db.select().from(businesses).where(eq(businesses.id, b.b)))[0]?.website).toBe("https://patient.prospyrmed.com/gift-card/abc");
+  });
+
+  it("a manual (locked) location status is not overwritten by what the site says: it becomes a suggestion", async () => {
+    const c = await seed("Closed But Manual Open", { website: `${base}/closed/`, address: "7 Lock Rd", postcode: "78709" });
+    await manualStatus(c.l, "open");
+    const sum = await run(c.b, `${base}/closed/`);
+    expect(sum.status).toMatch(/suggested/);
+    expect((await s.db.select().from(locations).where(eq(locations.id, c.l)))[0]?.status).toBe("open");
+    const pending = await s.db.execute(`SELECT count(*)::int AS n FROM suggestions s JOIN field_sources f ON f.id = s.field_source_id WHERE f.entity_type='location' AND f.entity_id=${c.l} AND f.field='status' AND s.state='pending'` as never);
+    expect((pending.rows[0] as { n: number }).n).toBe(1);
   });
 
   it("an unreachable domain is marked dead_website, and nothing is deleted", async () => {

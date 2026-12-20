@@ -25,8 +25,8 @@ const MAX_PAGES = 5;
 /** Home page + up to 4 contact/about/team pages of ONE site. Never throws. */
 export async function crawlSite(fetcher: PoliteFetcher, website: string, country: CountryCode = "US"): Promise<SiteResult> {
   const before = fetcher.stats.requests;
-  const done = (outcome: SiteOutcome, detail: string | null, pages: PageFacts[] = [], people: PersonFact[] = []): SiteResult => ({
-    website, outcome, detail, pages, people, requests: fetcher.stats.requests - before,
+  const done = (outcome: SiteOutcome, detail0: string | null, pages: PageFacts[] = [], people: PersonFact[] = []): SiteResult => ({
+    website, outcome, detail: detail0 ?? note, pages, people, requests: fetcher.stats.requests - before,
   });
 
   let home = await fetcher.get(website);
@@ -35,6 +35,15 @@ export async function crawlSite(fetcher: PoliteFetcher, website: string, country
     const alt = website.startsWith("https://") ? website.replace(/^https:/, "http:") : website.replace(/^http:/, "https:");
     const second = await fetcher.get(alt);
     if (second.ok) home = second;
+  }
+  let note: string | null = null;
+  if (!home.ok && home.error === "http" && (home.status === 404 || home.status === 410)) {
+    // a stored deep link (a booking or landing page) can be gone while the site is fine: try the site root before calling it dead
+    const u = new URL(website);
+    if (u.pathname.replace(/\/+$/, "") !== "") {
+      const root = await fetcher.get(`${u.origin}/`);
+      if (root.ok) { note = `deep link ${home.status}; read the site root instead`; home = root; }
+    }
   }
   if (!home.ok) {
     const e = home.error ?? "other";

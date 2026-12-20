@@ -17,7 +17,8 @@
     "stage:normalize": "tsx src/pipeline/normalize/cli.ts",
     "stage:dedupe": "tsx src/pipeline/dedupe/cli.ts",
     "stage:crawl": "tsx src/pipeline/crawl/cli.ts",
-    "crawl:sample": "tsx scripts/crawl-sample.ts"
+    "crawl:sample": "tsx scripts/crawl-sample.ts",
+    "worker": "tsx src/worker/worker.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",

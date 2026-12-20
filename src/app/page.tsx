@@ -56,9 +56,9 @@ export default async function Dashboard() {
 
       <h2 className="mb-2 mt-8 text-lg font-semibold">Needs review</h2>
       <ul className="text-sm">
-        <li>{t.review_duplicates?.toLocaleString()} possible duplicates</li>
-        <li>{t.review_unknown?.toLocaleString()} businesses classified unknown</li>
-        <li>{t.review_suggestions?.toLocaleString()} pending suggestions</li>
+        <li><Link className="underline" href="/review?tab=duplicates">{t.review_duplicates?.toLocaleString()} possible duplicates</Link></li>
+        <li><Link className="underline" href="/review?tab=types">{t.review_unknown?.toLocaleString()} businesses classified unknown</Link> <span className="text-neutral-500">(only those the classifier explained appear in the queue)</span></li>
+        <li><Link className="underline" href="/review?tab=suggestions">{t.review_suggestions?.toLocaleString()} pending suggestions</Link></li>
       </ul>
       <p className="mt-1 text-xs text-neutral-500">The review queue itself is built in Milestone 5.</p>
 

@@ -82,6 +82,17 @@ async function markOverture(db: Db, entityType: "business" | "location" | "conta
 const words = (s: string) => new Set(s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/['’]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean));
 const ROLE_OK = /(owner|founder|director|ceo|president)/i;
 
+/**
+ * Location status is a field like any other: a manual (locked) status is never replaced, the scraped one becomes a suggestion.
+ * Returns true when the status was applied.
+ */
+async function setStatus(db: Db, locationId: number, status: (typeof locations.$inferInsert)["status"] & string, sourceUrl: string): Promise<boolean> {
+  const r = await recordObservation(db, { entityType: "location", entityId: locationId, field: "status", value: status, source: "website", sourceUrl, status: "confirmed" });
+  if (r === "suggested") return false;
+  await db.update(locations).set({ status }).where(eq(locations.id, locationId));
+  return true;
+}
+
 export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?: string): Promise<ApplySummary> {
   const pages = site?.pages ?? [];
   const outcome = site ? site.outcome : (skip ?? "no_website");
@@ -223,15 +234,13 @@ export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?
     // ---------------- is it still open?
     const closed = pages.flatMap((p) => p.closedSignals.map((c) => ({ c, url: p.url })))[0];
     if (closed && single) {
-      sum.status = "closed";
-      await db.update(locations).set({ status: "closed" }).where(eq(locations.id, live[0]!.id));
+      sum.status = (await setStatus(db, live[0]!.id, "closed", closed.url)) ? "closed" : "closed (suggested; status is set by hand)";
       await obs("location", live[0]!.id, "operating_status", "closed", closed.url, "confirmed");
     } else if (site.outcome === "ok" && sum.name.verdict === "confirmed" && !closed) {
       for (const l of live) {
         if (l.status === "unknown") {
-          await db.update(locations).set({ status: "open" }).where(eq(locations.id, l.id));
+          if (await setStatus(db, l.id, "open", home)) sum.status = "open";
           await obs("location", l.id, "operating_status", "open", home, "confirmed");
-          sum.status = "open";
         } else if (l.status === "closed") {
           // Overture says permanently closed, the website is live and names the business: a person should look
           await obs("location", l.id, "operating_status", "open", home, "conflicting");
@@ -241,8 +250,12 @@ export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?
       }
     }
   } else if (site && site.outcome === "dead") {
-    for (const l of live) if (l.status !== "closed") await db.update(locations).set({ status: "dead_website" }).where(eq(locations.id, l.id));
+    for (const l of live) if (l.status !== "closed") await setStatus(db, l.id, "dead_website", site.website);
     sum.status = "dead_website";
+  } else if (!site && skip === "platform") {
+    // the stored "website" is a booking/gift-card/link page. We do not guess the business's real domain.
+    for (const l of live) if (l.status !== "closed") await setStatus(db, l.id, "needs_website", ctx.website ?? "");
+    sum.status = "needs_website";
   }
 
   // ---------------- classification (rules; the type is a business field and honours a manual lock)

@@ -92,7 +92,8 @@ function jsonLdNodes($: cheerio.CheerioAPI): Record<string, unknown>[] {
 const typeOf = (n: Record<string, unknown>) => asArray(n["@type"] as string | string[]).map(String);
 const BUSINESS_TYPE = /(LocalBusiness|MedicalBusiness|MedicalClinic|HealthAndBeautyBusiness|DaySpa|BeautySalon|Physician|Dermatology|Organization|Store|Hospital|HealthClub)/;
 
-const US_ADDR = /(\d{1,6}\s+[A-Za-z0-9.'#&\-\s]{3,70}?)[,\s]+([A-Za-z.'\-\s]{2,30}?)[,\s]+([A-Z]{2})[,\s]+(\d{5})(?:-\d{4})?/g;
+const UNIT_PART = String.raw`(?:,\s*(?:[Bb]ldg|[Bb]uilding|BLDG|BUILDING|[Ss]uite|SUITE|[Ss]te|STE|[Uu]nit|UNIT|[Ff]loor|FLOOR|[Ff]l|[Aa]pt|APT|[Rr]oom|[Rr]m|#)\.?\s*#?[A-Za-z0-9-]{1,8})*`;
+const US_ADDR = new RegExp(String.raw`(\d{1,6}\s+[A-Za-z0-9.'#&\-\s]{3,70}?)${UNIT_PART}[,\s]+([A-Za-z.'\-\s]{2,30}?)[,\s]+([A-Z]{2})[,\s]+(\d{5})(?:-\d{4})?`, "g");
 
 /** A street found in free text must contain a street-type word, so "402 Flower Mound" is not read as a street. */
 const STREET_WORD = /\b(st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|hwy|highway|pkwy|parkway|way|ct|court|cir|circle|pl|place|trl|trail|expy|expressway|fwy|freeway|loop|pike|plaza|plz|sq|square|terrace|ter|row|run|crossing|xing|bend|pass|path|park|ridge|center|suite|ste)\b|\bUS\b|\bFM\s*\d|\bRR\s*\d|\bhighway\b/i;
@@ -210,7 +211,7 @@ export function discoverLinks(html: string, baseUrl: string, max = 4): string[] 
   const base = new URL(baseUrl);
   const baseHost = base.hostname.replace(/^www\./, "");
   const KEYS: [RegExp, number][] = [
-    [/\b(contact|contact-us|get-in-touch|location|locations|visit)\b/i, 3],
+    [/\b(contact|contact-us|get-in-touch|location|locations|visit)\b/i, 5],
     [/\b(team|our-team|meet|staff|providers?|doctors?|physicians?|clinicians?|injectors?|leadership|our-people)\b/i, 4],
     [/\b(about|about-us|our-story|who-we-are|our-practice)\b/i, 3],
   ];

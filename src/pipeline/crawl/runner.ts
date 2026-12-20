@@ -18,7 +18,11 @@ export async function createCrawlJob(db: Db, o: { businessIds: number[]; regionI
   return job!.id;
 }
 
-export type RunOptions = { concurrency?: number; retryFailed?: boolean; fetcher?: PoliteFetcher; reportPath?: string; log?: (m: string) => void };
+export type RunOptions = {
+  concurrency?: number; retryFailed?: boolean; fetcher?: PoliteFetcher; reportPath?: string; log?: (m: string) => void;
+  /** Checked before every item. True means "stop taking new items" (shutdown). A job set to cancelled in the database also stops it. */
+  shouldStop?: () => boolean;
+};
 
 /**
  * Runs (or resumes) one crawl job. Items already `done` are skipped; items left `running` by a crash are retried;
@@ -29,7 +33,19 @@ export type RunOptions = { concurrency?: number; retryFailed?: boolean; fetcher?
 export async function runCrawlJob(db: Db, jobId: number, o: RunOptions = {}) {
   const log = o.log ?? (() => {});
   const fetcher = o.fetcher ?? new PoliteFetcher();
-  await db.update(crawlJobs).set({ state: "running", startedAt: sql`coalesce(${crawlJobs.startedAt}, now())`, heartbeatAt: sql`now()`, error: null }).where(eq(crawlJobs.id, jobId));
+  // a job stopped from the UI between "claimed" and "started" must stay stopped
+  const started = await db
+    .update(crawlJobs)
+    .set({ state: "running", startedAt: sql`coalesce(${crawlJobs.startedAt}, now())`, heartbeatAt: sql`now()`, error: null })
+    .where(and(eq(crawlJobs.id, jobId), inArray(crawlJobs.state, ["queued", "running", "failed"])))
+    .returning({ id: crawlJobs.id });
+  if (!started.length) return { summaries: [] as ApplySummary[], fetcher: fetcher.stats, done: 0, failed: 0, stopped: true };
+  let stopped = false;
+  const mustStop = async () => {
+    if (o.shouldStop?.()) return true;
+    const [j] = await db.select({ state: crawlJobs.state }).from(crawlJobs).where(eq(crawlJobs.id, jobId));
+    return j?.state !== "running";
+  };
 
   const states = o.retryFailed ? (["pending", "running", "failed"] as const) : (["pending", "running"] as const);
   const items = await db.select().from(jobItems).where(and(eq(jobItems.jobId, jobId), inArray(jobItems.state, [...states])));
@@ -39,6 +55,7 @@ export async function runCrawlJob(db: Db, jobId: number, o: RunOptions = {}) {
 
   const work = async () => {
     for (let it = queue.shift(); it; it = queue.shift()) {
+      if (stopped || (await mustStop())) { stopped = true; return; }
       await db.update(jobItems).set({ state: "running", attempts: sql`${jobItems.attempts} + 1` }).where(eq(jobItems.id, it.id));
       try {
         const ctx = await loadContext(db, it.businessId);
@@ -72,9 +89,12 @@ export async function runCrawlJob(db: Db, jobId: number, o: RunOptions = {}) {
 
   const [left] = await db.select({ n: sql<number>`count(*)::int` }).from(jobItems).where(and(eq(jobItems.jobId, jobId), inArray(jobItems.state, ["pending", "running", "failed"])));
   const [counts] = await db.select({ done: sql<number>`count(*) filter (where state = 'done')::int`, failed: sql<number>`count(*) filter (where state = 'failed')::int` }).from(jobItems).where(eq(jobItems.jobId, jobId));
+  const final = stopped ? "running" : left!.n === 0 ? "done" : counts!.failed ? "failed" : "running";
+  // only a job that is still running gets a final state: a cancelled one stays cancelled
   await db
     .update(crawlJobs)
-    .set({ state: left!.n === 0 ? "done" : counts!.failed ? "failed" : "running", done: counts!.done, failed: counts!.failed, finishedAt: left!.n === 0 ? sql`now()` : null })
-    .where(eq(crawlJobs.id, jobId));
-  return { summaries, fetcher: fetcher.stats, done: counts!.done, failed: counts!.failed };
+    .set({ state: final, done: counts!.done, failed: counts!.failed, finishedAt: stopped ? null : sql`now()` })
+    .where(and(eq(crawlJobs.id, jobId), eq(crawlJobs.state, "running")));
+  await db.update(crawlJobs).set({ done: counts!.done, failed: counts!.failed }).where(eq(crawlJobs.id, jobId));
+  return { summaries, fetcher: fetcher.stats, done: counts!.done, failed: counts!.failed, stopped };
 }

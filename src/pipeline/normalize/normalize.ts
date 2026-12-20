@@ -30,7 +30,7 @@ export async function ensureStateRegion(db: Db | Tx, country: string, state: str
   return st!.id;
 }
 
-async function ensureCity(db: Db | Tx, cache: Map<string, number>, stateId: number, countryCode: string, rawCity: string): Promise<number> {
+export async function ensureCity(db: Db | Tx, cache: Map<string, number>, stateId: number, countryCode: string, rawCity: string): Promise<number> {
   const name = cleanCity(rawCity);
   const slug = slugify(name);
   const hit = cache.get(slug);

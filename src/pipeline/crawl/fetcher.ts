@@ -1,10 +1,13 @@
 import robotsParser from "robots-parser";
 
 export const DEFAULT_USER_AGENT = () =>
-  `MedSpaDirectoryBot/0.1 (internal directory research; respects robots.txt${process.env.CRAWLER_CONTACT ? `; contact: ${process.env.CRAWLER_CONTACT}` : ""})`;
+  `MedSpaDirectoryBot/0.1 (internal directory research; respects robots.txt; contact: ${process.env.CRAWLER_CONTACT?.trim() || CONTACT_PLACEHOLDER})`;
 
 /** Never fetched, whatever a business's website says. We only save social links found on business sites. */
 const NEVER_FETCH = /(^|\.)(facebook|fb|instagram|google|googleusercontent|goo|g|youtube|tiktok|linkedin|x|twitter|yelp)\.(com|co|page|link|be)$/i;
+
+/** Shown in the User-Agent until CRAWLER_CONTACT is set in .env (a contact URL or address for site owners). */
+export const CONTACT_PLACEHOLDER = "CRAWLER_CONTACT-not-set";
 
 export type FetchErrorKind =
   | "dns" | "refused" | "timeout" | "tls" | "robots" | "too_big" | "not_html" | "http" | "blocked_host" | "host_failing" | "redirect" | "other";

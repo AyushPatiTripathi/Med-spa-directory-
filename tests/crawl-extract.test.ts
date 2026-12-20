@@ -70,7 +70,7 @@ describe("discoverLinks", () => {
     const html = `<a href="/about-us">About</a><a href="/contact">Contact</a><a href="/our-team">Our team</a><a href="/shop">Shop</a>
       <a href="https://other.example/team">x</a><a href="/photo.jpg">y</a><a href="mailto:a@b.co">z</a><a href="/blog/2020/05/12/a/b">blog</a><a href="/our-team#x">dup</a>`;
     const out = discoverLinks(html, "https://www.glow.example/");
-    expect(out).toEqual(["https://www.glow.example/our-team", "https://www.glow.example/contact", "https://www.glow.example/about-us"]);
+    expect(out).toEqual(["https://www.glow.example/contact", "https://www.glow.example/our-team", "https://www.glow.example/about-us"]);
   });
 });
 
@@ -88,5 +88,13 @@ describe("text addresses need a street word", () => {
   it("ignores '402 Flower Mound, TX 75022' but keeps a real street", () => {
     const f = extractPage(`<html><body><p>Visit 402 Flower Mound, TX 75022 or 123 Main St, Austin, TX 78701</p></body></html>`, "https://x.test/", "US");
     expect(f.addresses.map((a) => a.street)).toEqual(["123 Main St"]);
+  });
+});
+
+describe("addresses with unit parts between street and city", () => {
+  it("reads '2525 Wallingwood Dr, Bldg 15, Suite 1501, Austin, TX 78746'", () => {
+    const f = extractPage(`<html><body><footer><p>2525 Wallingwood Dr, Bldg 15, Suite 1501, Austin, TX 78746</p></footer></body></html>`, "https://x.test/", "US");
+    expect(f.addresses).toHaveLength(1);
+    expect(f.addresses[0]).toMatchObject({ street: "2525 Wallingwood Dr", city: "Austin", state: "TX", postal: "78746" });
   });
 });

@@ -36,3 +36,15 @@ npm run stage:crawl -- --job <id> --retry-failed
 - Booking, payment and link-in-bio pages are not crawled; those businesses are classified from Overture data only.
 - A per-job JSONL report of what was extracted (with source URLs) is written to `.data/crawl-reports/` (git-ignored).
 - Classification is rules-based (`src/pipeline/classify/rules.ts`), no AI model calls.
+
+## Manual add/edit, review queue, jobs (Milestone 5)
+
+```bash
+npm run dev          # the web app
+npm run worker       # runs queued jobs from the Jobs page (leave it running; Ctrl-C re-queues the job it is on)
+```
+
+- **Add business** (`/add`) and **edit in place** on a business page. Every manual value is saved as `manual` and locked (🔒): no pipeline stage can overwrite it, and a differing scraped value becomes a *suggestion*.
+- **Hide, never delete**: businesses, contacts, people and links are hidden with a locked flag and can be restored from the business page.
+- **Review** (`/review`): possible duplicates (merge either way or keep separate; a merge is undone from the business page), suggestions (accept or reject), unknown types, conflicts, and businesses that need a real website.
+- **Jobs** (`/jobs`): create a crawl job for a region, then Stop, Resume or Retry failed. The database is the queue (`FOR UPDATE SKIP LOCKED`); a worker that stops heartbeating has its job re-queued automatically.

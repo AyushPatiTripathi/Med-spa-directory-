@@ -28,6 +28,7 @@ export const locationStatus = pgEnum("location_status", [
   "unknown",
   "no_website",
   "dead_website",
+  "needs_website", // the stored website is a booking, gift-card or link-in-bio page, not the business's own site
 ]);
 export const contactType = pgEnum("contact_type", ["email", "phone"]);
 export const entityType = pgEnum("entity_type", [

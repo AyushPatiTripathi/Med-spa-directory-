@@ -1,0 +1,1 @@
+ALTER TYPE "public"."location_status" ADD VALUE 'needs_website';

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { STATUSES, TYPES, type BusinessRow, type Filters } from "@/lib/queries";
+import { reviewCounts, STATUSES, TYPES, type BusinessRow, type Filters } from "@/lib/queries";
 
 export const typeLabel: Record<string, string> = {
   med_spa: "Med spa",
@@ -29,8 +29,10 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={`rounded px-2 py-0.5 text-xs font-medium ${fieldColor[status] ?? "bg-neutral-100"}`}>{status}</span>;
 }
 
-export function Nav() {
+export async function Nav() {
   const link = "px-3 py-2 text-sm hover:bg-neutral-100 rounded";
+  const c = await reviewCounts();
+  const review = c.duplicates + c.suggestions + c.types + c.conflicts + c.websites;
   return (
     <nav className="border-b border-neutral-200 bg-white">
       <div className="mx-auto flex max-w-6xl items-center gap-1 px-4 py-2">
@@ -38,11 +40,29 @@ export function Nav() {
         <Link className={link} href="/">Dashboard</Link>
         <Link className={link} href="/browse">Browse</Link>
         <Link className={link} href="/businesses">All businesses</Link>
-        <span className="ml-auto text-xs text-neutral-400">Add, review and jobs arrive in Milestone 5</span>
+        <Link className={link} href="/review">Review{review ? <span className="ml-1 rounded bg-amber-100 px-1.5 text-xs text-amber-800">{review.toLocaleString()}</span> : null}</Link>
+        <Link className={link} href="/jobs">Jobs</Link>
+        <Link className={`${link} ml-auto border border-neutral-300`} href="/add">+ Add business</Link>
       </div>
     </nav>
   );
 }
+
+/** Result of the last action, carried in the URL (?error= / ?note=). */
+export function Notice({ sp }: { sp: Record<string, string | string[] | undefined> }) {
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+  const error = one(sp.error), note = one(sp.note);
+  if (!error && !note) return null;
+  return (
+    <div className={`mb-4 rounded border px-3 py-2 text-sm ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`} role="status">
+      {error ?? note}
+    </div>
+  );
+}
+
+export const btn = "rounded border border-neutral-300 px-2 py-1 text-xs hover:bg-neutral-100";
+export const btnPrimary = "rounded bg-neutral-900 px-2 py-1 text-xs text-white hover:bg-neutral-700";
+export const input = "rounded border border-neutral-300 px-2 py-1 text-sm";
 
 export function Page({ title, crumbs, children }: { title: string; crumbs?: { href?: string; label: string }[]; children: React.ReactNode }) {
   return (
