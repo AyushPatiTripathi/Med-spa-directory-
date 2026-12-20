@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import { discoverLinks, extractPage, socialProfile } from "@/pipeline/crawl/extract";
+
+const HOME = `<!doctype html><html><head><title>Glow Med Spa | Austin</title>
+<meta property="og:site_name" content="Glow Med Spa">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"MedicalBusiness","name":"Glow Med Spa","telephone":"(512) 373-4253",
+ "email":"hello@glowmedspa.example","address":{"@type":"PostalAddress","streetAddress":"123 N Main St Ste 4","addressLocality":"Austin","addressRegion":"TX","postalCode":"78701"},
+ "sameAs":["https://www.facebook.com/glowmedspaatx/","https://instagram.com/glowmedspa"]}</script></head>
+<body><nav><a href="/about-us">About</a><a href="/contact">Contact us</a><a href="/our-team">Meet the team</a><a href="/shop">Shop</a><a href="/gallery.jpg">pic</a></nav>
+<h1>Welcome to Glow</h1><p>Call (512) 373-4253 or email <a href="mailto:Info@GlowMedSpa.example?subject=hi">us</a>.</p>
+<a href="https://www.facebook.com/sharer/sharer.php?u=x">share</a><a href="https://twitter.com/intent/tweet?text=x">tweet</a>
+<a href="https://www.instagram.com/glowmedspa/">ig</a><a href="https://www.tiktok.com/@glowmedspa">tt</a>
+<a href="tel:+1-512-555-0100">tel</a><span data-cfemail="${"6a" + ["info@cf.example"].map((s) => [...s].map((c) => (c.charCodeAt(0) ^ 0x6a).toString(16).padStart(2, "0")).join(""))[0]}">[protected]</span>
+<address>123 N Main St Ste 4, Austin, TX 78701</address>
+<script>var junk = "not-an-email@sentry.io"</script><img src="logo@2x.png"></body></html>`;
+
+describe("extractPage", () => {
+  const f = extractPage(HOME, "https://glowmedspa.example/", "US");
+  it("reads JSON-LD name, phone, email, address", () => {
+    expect(f.schemaNames).toEqual(["Glow Med Spa"]);
+    expect(f.addresses[0]).toMatchObject({ street: "123 N Main St Ste 4", city: "Austin", state: "TX", postal: "78701" });
+    expect(f.siteName).toBe("Glow Med Spa");
+  });
+  it("phones are valid E.164 only (tel: links + text + JSON-LD), no duplicates", () => {
+    expect(f.phones).toContain("+15123734253");
+    expect(f.phones.filter((p) => p === "+15123734253")).toHaveLength(1);
+    for (const p of f.phones) expect(p).toMatch(/^\+1\d{10}$/);
+  });
+  it("emails: mailto, JSON-LD and Cloudflare-obfuscated; junk is ignored", () => {
+    expect(f.emails).toEqual(expect.arrayContaining(["info@glowmedspa.example", "hello@glowmedspa.example", "info@cf.example"]));
+    expect(f.emails.join()).not.toMatch(/sentry|2x|png/);
+  });
+  it("social links: profiles only, canonical, from the page and JSON-LD", () => {
+    const urls = f.socials.map((s) => s.url).sort();
+    // canonical form: https, no www, no query, no trailing slash (so www and bare hosts never become two links)
+    expect(urls).toEqual(["https://facebook.com/glowmedspaatx", "https://instagram.com/glowmedspa", "https://tiktok.com/@glowmedspa"]);
+  });
+  it("no phone or email is invented when the page has none", () => {
+    const e = extractPage("<html><body><h1>Hi</h1><p>Welcome to our spa.</p></body></html>", "https://x.example/");
+    expect(e.phones).toEqual([]);
+    expect(e.emails).toEqual([]);
+    expect(e.socials).toEqual([]);
+  });
+  it("flags closure, parked pages and JS app shells", () => {
+    expect(extractPage("<body><p>We have permanently closed. Thank you for 10 years.</p></body>", "https://x.example/").closedSignals.length).toBeGreaterThan(0);
+    expect(extractPage("<body><h1>This domain is for sale</h1></body>", "https://x.example/").deadSignals.length).toBeGreaterThan(0);
+    const shell = extractPage(`<body><div id="root"></div><script src="a.js"></script><script src="b.js"></script></body>`, "https://x.example/");
+    expect(shell.needsJs).toBe(true);
+    expect(f.needsJs).toBe(false);
+  });
+});
+
+describe("socialProfile", () => {
+  it.each([
+    ["https://www.facebook.com/glowmedspa/", "facebook", "https://facebook.com/glowmedspa"],
+    ["https://m.facebook.com/glow", "facebook", "https://facebook.com/glow"],
+    ["https://fb.com/glow", "facebook", "https://facebook.com/glow"],
+    ["https://www.instagram.com/glow.spa/?hl=en", "instagram", "https://instagram.com/glow.spa"],
+    ["https://twitter.com/glow", "x", "https://twitter.com/glow"],
+    ["https://www.youtube.com/@glow", "youtube", "https://youtube.com/@glow"],
+  ])("%s", (href, platform, url) => expect(socialProfile(href)).toEqual({ platform, url }));
+  it.each([
+    "https://www.facebook.com/sharer/sharer.php?u=x", "https://facebook.com/", "https://instagram.com/p/ABC123/", "https://twitter.com/intent/tweet",
+    "https://example.com/facebook", "https://www.facebook.com/plugins/like.php",
+  ])("rejects %s", (href) => expect(socialProfile(href)).toBeNull());
+});
+
+describe("discoverLinks", () => {
+  it("picks contact, team and about pages on the same site, ranked, skipping files and other hosts", () => {
+    const html = `<a href="/about-us">About</a><a href="/contact">Contact</a><a href="/our-team">Our team</a><a href="/shop">Shop</a>
+      <a href="https://other.example/team">x</a><a href="/photo.jpg">y</a><a href="mailto:a@b.co">z</a><a href="/blog/2020/05/12/a/b">blog</a><a href="/our-team#x">dup</a>`;
+    const out = discoverLinks(html, "https://www.glow.example/");
+    expect(out).toEqual(["https://www.glow.example/our-team", "https://www.glow.example/contact", "https://www.glow.example/about-us"]);
+  });
+});
+
+import { looseSameAddress } from "@/pipeline/crawl/apply";
+describe("looseSameAddress", () => {
+  it("matches a street name that only gains a road number", () => expect(looseSameAddress("28515 ranch rd|78620", "28515 ranch rd 12|78620")).toBe(true));
+  it("needs the same number and postcode", () => {
+    expect(looseSameAddress("28515 ranch rd|78620", "28516 ranch rd 12|78620")).toBe(false);
+    expect(looseSameAddress("28515 ranch rd|78620", "28515 ranch rd 12|78621")).toBe(false);
+  });
+  it("does not match different streets", () => expect(looseSameAddress("100 main st|78701", "100 oak st|78701")).toBe(false));
+});
+
+describe("text addresses need a street word", () => {
+  it("ignores '402 Flower Mound, TX 75022' but keeps a real street", () => {
+    const f = extractPage(`<html><body><p>Visit 402 Flower Mound, TX 75022 or 123 Main St, Austin, TX 78701</p></body></html>`, "https://x.test/", "US");
+    expect(f.addresses.map((a) => a.street)).toEqual(["123 Main St"]);
+  });
+});

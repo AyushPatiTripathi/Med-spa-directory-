@@ -22,7 +22,7 @@ const PLATFORM_DOMAINS = new Set([
   "glossgenius.com", "setmore.com", "carrd.co", "negosyo.com", "myshopify.com", "tumblr.com", "wordpress.com",
   "blogspot.com", "genbook.com", "styleseat.com", "fresha.com", "acuityscheduling.com",
   // seen shared by dozens of unrelated Texas med spas (booking, payments, software, vendors, link tools)
-  "withcherry.com", "myaestheticrecord.com", "janeapp.com", "as.me", "joinblvd.com", "zenoti.com", "pocketsuite.io",
+  "withcherry.com", "prospyrmed.com", "myaestheticrecord.com", "janeapp.com", "as.me", "joinblvd.com", "zenoti.com", "pocketsuite.io",
   "skinbetter.pro", "bit.ly", "carecredit.com", "hydrinity.com", "mangomint.com", "podium.com", "repeatmd.app",
   "heygoldie.com", "squarespace.com", "circadiaretailer.com", "joinmoxie.com", "canva.site", "colorescience.com",
   "portraitcare.com", "bio.site",

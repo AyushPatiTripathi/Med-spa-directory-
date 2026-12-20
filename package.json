@@ -15,10 +15,13 @@
     "stage:ingest": "tsx src/pipeline/ingest/cli.ts",
     "stage:preclassify": "tsx src/pipeline/ingest/preclassify-cli.ts",
     "stage:normalize": "tsx src/pipeline/normalize/cli.ts",
-    "stage:dedupe": "tsx src/pipeline/dedupe/cli.ts"
+    "stage:dedupe": "tsx src/pipeline/dedupe/cli.ts",
+    "stage:crawl": "tsx src/pipeline/crawl/cli.ts",
+    "crawl:sample": "tsx scripts/crawl-sample.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
+    "cheerio": "^1.2.0",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "libphonenumber-js": "^1.13.19",
@@ -27,6 +30,7 @@
     "pg-cursor": "^2.22.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "robots-parser": "^3.1.2",
     "server-only": "^0.0.1",
     "tldts": "^7.6.10"
   },
