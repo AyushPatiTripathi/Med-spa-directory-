@@ -11,12 +11,7 @@ async function q<T = Record<string, unknown>>(text: string, params: unknown[] = 
 }
 
 
-// A contact, person or social link hidden by hand is excluded everywhere it is read (hidden, never deleted).
-const visible = (table: string, entity: string) =>
-  `(SELECT v.* FROM ${table} v WHERE NOT EXISTS (SELECT 1 FROM field_sources h WHERE h.entity_type = '${entity}' AND h.entity_id = v.id AND h.field = 'hidden' AND h.is_current AND h.value = 'true'))`;
-const CP = visible("contact_points", "contact_point");
-const PE = visible("people", "person");
-const SL = visible("social_links", "social_link");
+import { CP, PE, SL } from "@/lib/visible";
 
 // ---------- filters ----------
 export const TYPES = ["med_spa", "surgery_with_med_spa", "not_relevant", "unknown"] as const;

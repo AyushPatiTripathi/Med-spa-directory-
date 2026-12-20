@@ -348,3 +348,21 @@ export const duplicateCandidates = pgTable(
     index("duplicate_candidates_state_idx").on(t.state),
   ],
 );
+
+// ---------- Milestone 6: Apollo credit ledger ----------
+// Every Apollo API call (including refused and rate-limited ones) is one row. Credits are computed from Apollo's documented
+// pricing rules, not reported by Apollo, so check the total against Apollo's own usage page.
+export const apolloLedger = pgTable(
+  "apollo_ledger",
+  {
+    id: id(),
+    businessId: integer("business_id").references(() => businesses.id),
+    endpoint: text("endpoint").notNull(), // e.g. mixed_people/api_search, people/match
+    creditsUsed: integer("credits_used").notNull().default(0),
+    outcome: text("outcome").notNull(), // ok | no_match | rate_limited | refused | error
+    httpStatus: integer("http_status"),
+    ref: text("ref"), // Apollo person/org id when there is one
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("apollo_ledger_business_idx").on(t.businessId, t.endpoint), index("apollo_ledger_created_idx").on(t.createdAt)],
+);

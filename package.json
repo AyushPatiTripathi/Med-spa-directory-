@@ -18,7 +18,8 @@
     "stage:dedupe": "tsx src/pipeline/dedupe/cli.ts",
     "stage:crawl": "tsx src/pipeline/crawl/cli.ts",
     "crawl:sample": "tsx scripts/crawl-sample.ts",
-    "worker": "tsx src/worker/worker.ts"
+    "worker": "tsx src/worker/worker.ts",
+    "stage:apollo": "tsx src/pipeline/enrich/cli.ts"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
