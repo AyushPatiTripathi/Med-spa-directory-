@@ -51,3 +51,23 @@ describe("classify (rules, no model)", () => {
     expect(classify({ ...base, name: "A", siteText: "Coming soon", noTextBecause: "site has no readable text" }).reason).toMatch(/no readable text/);
   });
 });
+
+describe("training providers are sent to review, not classified from the crawl alone", () => {
+  const services = `Botox, dermal fillers, microneedling and laser hair removal. Our Medical Director supervises every treatment.${pad}`;
+  for (const name of ["Texas Laser and Aesthetics Training Academy", "Ogle School", "Austin Community College Aesthetics", "Skin Institute of Texas", "Injector Training Co"]) {
+    it(`"${name}" stays unknown with the reason, and is flagged`, () => {
+      const c = classify({ ...base, name, siteText: services });
+      expect(c.type).toBe("unknown");
+      expect(c.flagged).toBe(true);
+      expect(c.reason).toMatch(/may be a training provider/);
+    });
+  }
+  it("a name that only contains such letters is not flagged (Schooley, Trainingham)", () => {
+    expect(classify({ ...base, name: "Schooley Med Spa", siteText: services }).type).toBe("med_spa");
+    expect(classify({ ...base, name: "Glow Med Spa", siteText: services }).flagged).toBeUndefined();
+  });
+  it("with no website text it is unknown and flagged too", () => {
+    const c = classify({ ...base, name: "Elite Beauty Academy", siteText: null, noTextBecause: "no website" });
+    expect(c).toMatchObject({ type: "unknown", flagged: true });
+  });
+});

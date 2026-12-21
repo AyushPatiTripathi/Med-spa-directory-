@@ -17,6 +17,7 @@ export async function qualifying(db: Db, o: { limit?: number } = {}): Promise<Ta
     WITH canon AS (
       SELECT b.id, b.name, b.website, b.domain FROM businesses b
       WHERE b.merged_into_id IS NULL AND NOT b.is_hidden AND b.business_type IN ('med_spa', 'surgery_with_med_spa')
+        AND b.name !~* '\\y(academy|school|college|institute|training)\\y' -- training providers are not asked about; a person decides
     ), eff AS (
       SELECT c.id AS cid, l.id AS lid, l.overture_id FROM canon c
       JOIN businesses m ON coalesce(m.merged_into_id, m.id) = c.id

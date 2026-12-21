@@ -14,7 +14,8 @@ export type ClassifyInput = {
   noTextBecause?: string;
 };
 
-export type Classification = { type: BusinessType; reason: string; signals: Record<string, string[]> };
+/** `flagged`: held back for a person by the name alone; the pipeline may move a med_spa back to unknown for it. */
+export type Classification = { type: BusinessType; reason: string; signals: Record<string, string[]>; flagged?: boolean };
 
 const A = (...r: RegExp[]) => r;
 const MED_AESTHETIC: Record<string, RegExp[]> = {
@@ -40,6 +41,8 @@ const NON: Record<string, { rx: RegExp[]; need: number }> = {
 };
 
 const PRACTITIONER_NAME = /,\s*(?:RN|NP|APRN|FNP(?:-C)?|AGNP|PA-C|MSN|DNP|MD|DO|LVN|CRNA)\b|^Dr\.?\s/;
+/** A name that says "training provider": the website's services say what is taught, not that the business treats patients. */
+const TRAINING_NAME = /\b(academy|school|college|institute|training)\b/gi;
 const INSIDE_ADDR = /\b(?:inside|located (?:in|inside|within)|within)\b/i;
 
 function hits(text: string, rxs: RegExp[]): string[] {
@@ -55,11 +58,13 @@ export function classify(i: ClassifyInput): Classification {
   const review: string[] = [];
   if (lookslikePractitioner) review.push("the name looks like an individual practitioner");
   if (insideOther) review.push("it appears to operate inside another business");
+  const training = [...new Set([...i.name.matchAll(TRAINING_NAME)].map((m) => m[0]))].join('", "');
+  if (training) review.push(`the name contains "${training}", so it may be a training provider, not a treatment business`);
 
   if (!i.siteText || i.siteText.length < 120) {
     const why = i.noTextBecause ?? "no website text available";
     const extra = review.length ? `; ${review.join("; ")}` : "";
-    return { type: "unknown", reason: `Not enough evidence (${why})${extra}. Overture category: ${i.overtureCategory ?? "none"}.`, signals };
+    return { type: "unknown", reason: `Not enough evidence (${why})${extra}. Overture category: ${i.overtureCategory ?? "none"}.`, signals, flagged: !!training };
   }
 
   const text = i.siteText;
@@ -86,8 +91,10 @@ export function classify(i: ClassifyInput): Classification {
   const ev = (xs: string[]) => xs.slice(0, 6).join(", ");
   const suffix = review.length ? ` Flagged for review: ${review.join("; ")}.` : "";
 
-  if (review.length) {
-    return { type: "unknown", reason: `Website mentions ${medDistinct.length} med-aesthetic service(s) but ${review.join("; ")}.`, signals };
+  // clear non-med-spa content (a school's tuition and enrolment pages) still decides "not_relevant" when the name alone is what flagged it
+  const nameOnly = !!training && review.length === 1;
+  if (review.length && !(nameOnly && nonHits.length && groups.length < 2)) {
+    return { type: "unknown", reason: `Website mentions ${medDistinct.length} med-aesthetic service(s) but ${review.join("; ")}.`, signals, flagged: !!training };
   }
   if (nonHits.length && groups.length < 2) {
     return { type: "not_relevant", reason: `Website content is ${nonHits.map(([l]) => l).join(" / ")} (${ev(nonHits.flatMap(([, h]) => h))}) with ${groups.length} med-aesthetic service group(s).`, signals };
