@@ -34,7 +34,7 @@ while (!stopping) {
   currentJob = jobId;
   console.log(`job ${jobId}: started`);
   try {
-    const res = await runCrawlJob(db, jobId, { fetcher, concurrency: 4, reportPath: `.data/crawl-reports/job-${jobId}.jsonl`, shouldStop: () => stopping, log: (m) => console.log(`  ${m}`) });
+    const res = await runCrawlJob(db, jobId, { fetcher, concurrency: Number(process.env.WORKER_CONCURRENCY) || 4, reportPath: `.data/crawl-reports/job-${jobId}.jsonl`, shouldStop: () => stopping, log: (m) => console.log(`  ${m}`) });
     if (res.stopped && stopping) {
       await releaseJob(db, jobId);
     }

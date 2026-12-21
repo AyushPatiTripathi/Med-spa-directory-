@@ -1,10 +1,10 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { createDb } from "@/db/client";
 import {
   businesses, contactPoints, fieldSources, locations, overtureCandidates, people, regions, socialLinks,
 } from "@/db/schema";
 import { recordObservation } from "@/lib/field-values";
-import { addressKey, brandTokens, nameSimilarity } from "@/lib/normalize";
+import { addressKey, brandTokens, nameSimilarity, normalizeStreet } from "@/lib/normalize";
 import { classify } from "@/pipeline/classify/rules";
 import type { SiteResult } from "./site";
 
@@ -49,16 +49,61 @@ export async function loadContext(db: Db, businessId: number): Promise<Ctx | nul
 }
 
 /**
- * Same street number and same postcode, and one street name's words are all contained in the other's
- * ("28515 ranch rd" vs "28515 ranch rd 12"). Anything else is not treated as the same place.
+ * Same street number and one street name's words are all contained in the other's ("28515 ranch rd" vs "28515 ranch rd 12"),
+ * or the two are the same words with different spacing ("w parkrow dr" vs "w park row dr"). Streets are already normalized.
  */
+export function streetsMatch(sa: string, sb: string): boolean {
+  const [na, ...ra] = sa.split(" "), [nb, ...rb] = sb.split(" ");
+  if (na !== nb || !ra.length || !rb.length) return false;
+  if (ra.join("") === rb.join("")) return true;
+  const [small, big] = ra.length <= rb.length ? [ra, new Set(rb)] : [rb, new Set(ra)];
+  return small.every((t) => big.has(t));
+}
+
+/** Keys are "street|postcode"; the postcode must be the same. Anything else is not treated as the same place. */
 export function looseSameAddress(a: string, b: string): boolean {
   const [sa, pa] = a.split("|"), [sb, pb] = b.split("|");
   if (!sa || !sb || !pa || pa !== pb) return false;
-  const [na, ...ra] = sa.split(" "), [nb, ...rb] = sb.split(" ");
-  if (na !== nb || !ra.length || !rb.length) return false;
-  const [small, big] = ra.length <= rb.length ? [ra, new Set(rb)] : [rb, new Set(ra)];
-  return small.every((t) => big.has(t));
+  return streetsMatch(sa, sb);
+}
+
+/** Same street (loosely) in the same city: sites and Overture often disagree on the postcode of one address. */
+export function sameStreetSameCity(ourStreet: string | null, ourCity: string | null, siteStreet: string, siteCity: string | null): boolean {
+  const a = normalizeStreet(ourStreet), b = normalizeStreet(siteStreet);
+  const ca = (ourCity ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""), cb = (siteCity ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return !!a && !!b && !!ca && ca === cb && streetsMatch(a, b);
+}
+
+
+/**
+ * A site that is read again re-derives its verdicts from scratch, so a verdict from an older (buggier) run cannot linger:
+ * Overture's confirmed/conflicting marks on the fields we check go back to unverified (a locked value is never touched).
+ */
+async function resetVerdicts(db: Db, businessId: number, locIds: number[], contactIds: number[]) {
+  const scope = sql`((entity_type = 'business' AND entity_id = ${businessId} AND field = 'name')
+    ${locIds.length ? sql`OR (entity_type = 'location' AND field IN ('address_line', 'operating_status') AND entity_id IN (${sql.join(locIds.map((i) => sql`${i}`), sql`, `)}))` : sql``}
+    ${contactIds.length ? sql`OR (entity_type = 'contact_point' AND field = 'value' AND entity_id IN (${sql.join(contactIds.map((i) => sql`${i}`), sql`, `)}))` : sql``})`;
+  await db.execute(sql`UPDATE field_sources SET status = 'unverified' WHERE source = 'overture' AND is_current AND NOT locked AND status IN ('confirmed', 'conflicting') AND ${scope}`);
+  return scope;
+}
+
+/** After a re-read: this site's earlier observations of those fields that this read did not produce stop being current (kept as history). */
+async function demoteUntouched(db: Db, scope: ReturnType<typeof sql>, touched: Set<string>) {
+  const rows = await db.execute<{ id: number; entity_type: string; entity_id: number; field: string; value: string | null }>(
+    sql`SELECT id, entity_type, entity_id, field, value FROM field_sources WHERE source = 'website' AND is_current AND NOT locked AND ${scope}`);
+  const stale = rows.rows.filter((r) => !touched.has(`${r.entity_type}:${r.entity_id}:${r.field}:${r.value}`)).map((r) => r.id);
+  if (stale.length) await db.execute(sql`UPDATE field_sources SET is_current = false WHERE id IN (${sql.join(stale.map((i) => sql`${i}`), sql`, `)})`);
+}
+
+/** The same website observation seen again with a different verdict: update its status and make it the current one. */
+async function restate(db: Db, o: { entityType: string; entityId: number; field: string; value: string | null; sourceUrl: string; status: FieldStatus }) {
+  const [row] = (await db.execute<{ id: number }>(sql`SELECT id FROM field_sources WHERE entity_type = ${o.entityType} AND entity_id = ${o.entityId} AND field = ${o.field} AND source = 'website' AND source_url = ${o.sourceUrl} AND value IS NOT DISTINCT FROM ${o.value} AND NOT locked`)).rows;
+  if (!row) return;
+  await db.execute(sql`UPDATE field_sources SET status = ${o.status} WHERE id = ${row.id}`);
+  const lock = (await db.execute(sql`SELECT 1 FROM field_sources WHERE entity_type = ${o.entityType} AND entity_id = ${o.entityId} AND field = ${o.field} AND locked AND is_current`)).rows.length;
+  if (lock) return;
+  await db.execute(sql`UPDATE field_sources SET is_current = false WHERE entity_type = ${o.entityType} AND entity_id = ${o.entityId} AND field = ${o.field} AND source = 'website' AND is_current AND NOT locked AND id <> ${row.id}`);
+  await db.execute(sql`UPDATE field_sources SET is_current = true WHERE id = ${row.id}`);
 }
 
 export type ApplySummary = {
@@ -106,14 +151,20 @@ export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?
   const urlOf = (pick: (p: (typeof pages)[number]) => string[], v: string) => pages.find((p) => pick(p).includes(v))?.url ?? home;
   const live = ctx.locations.filter((l) => l.collapsedInto === null); // distinct places
   const single = live.length === 1;
-  const obs = (entityType: "business" | "location" | "contact_point" | "person" | "social_link", entityId: number, field: string, value: string, sourceUrl: string, status: FieldStatus) =>
-    recordObservation(db, { entityType, entityId, field, value, source: "website", sourceUrl, status });
+  const touched = new Set<string>();
+  const obs = async (entityType: "business" | "location" | "contact_point" | "person" | "social_link", entityId: number, field: string, value: string, sourceUrl: string, status: FieldStatus) => {
+    touched.add(`${entityType}:${entityId}:${field}:${value}`);
+    const r = await recordObservation(db, { entityType, entityId, field, value, source: "website", sourceUrl, status });
+    if (r === "unchanged") await restate(db, { entityType, entityId, field, value, sourceUrl, status });
+    return r;
+  };
 
   if (site) {
     await recordObservation(db, { entityType: "business", entityId: ctx.businessId, field: "website_status", value: `${site.outcome}${site.detail ? `: ${site.detail}` : ""}`, source: "website", sourceUrl: site.website, status: site.outcome === "ok" ? "confirmed" : "unverified" });
   }
 
   if (site && pages.length) {
+    const verdictScope = await resetVerdicts(db, ctx.businessId, live.map((l) => l.id), ctx.contacts.map((c) => c.id));
     // ---------------- name
     const titleParts = pages.flatMap((p) => (p.title ?? "").split(/\s[|\-–—•:]\s/));
     const strong = pages.flatMap((p) => [...p.schemaNames, p.siteName ?? ""]).filter(Boolean);
@@ -196,7 +247,9 @@ export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?
     let matchedValue: string | null = null;
     for (const l of live) {
       const k = addressKey(l.addressLine, l.postalCode, l.city);
-      const hit = k ? (keys.get(k) ?? siteAddrs.find((x) => looseSameAddress(k, x.key!))) : undefined;
+      const hit = k
+        ? (keys.get(k) ?? siteAddrs.find((x) => looseSameAddress(k, x.key!)) ?? siteAddrs.find((x) => sameStreetSameCity(l.addressLine, l.city, x.a.street, x.a.city)))
+        : undefined;
       if (hit) {
         matchedValue ??= hit.a.street;
         matched++;
@@ -210,6 +263,8 @@ export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?
       await obs("location", live[0]!.id, "address_line", siteAddrs[0]!.a.street, siteAddrs[0]!.url, "conflicting");
       await markOverture(db, "location", live[0]!.id, "address_line", "conflicting");
     }
+
+    await demoteUntouched(db, verdictScope, touched);
 
     // ---------------- social links found on this business's own website
     for (const s of pages.flatMap((p) => p.socials.map((x) => ({ ...x, url: x.url, page: p.url })))) {
@@ -267,7 +322,9 @@ export async function applySite(db: Db, ctx: Ctx, site: SiteResult | null, skip?
   });
   sum.typeReason = c.reason;
   // "unknown" never overrides an earlier decision (such as a pre-classification) that this run cannot improve on
-  const keepExisting = c.type === "unknown" && ctx.currentType !== "unknown";
+  // exception: a name that says Academy/School/College/Institute/Training takes a med_spa back to unknown for a person to review
+  const demote = !!c.flagged && (ctx.currentType === "med_spa" || ctx.currentType === "surgery_with_med_spa");
+  const keepExisting = c.type === "unknown" && ctx.currentType !== "unknown" && !demote;
   if (keepExisting) {
     sum.type = ctx.currentType;
   } else {

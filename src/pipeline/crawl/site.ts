@@ -23,10 +23,12 @@ export type SiteResult = {
 const MAX_PAGES = 5;
 
 /** Home page + up to 4 contact/about/team pages of ONE site. Never throws. */
-export async function crawlSite(fetcher: PoliteFetcher, website: string, country: CountryCode = "US"): Promise<SiteResult> {
-  const before = fetcher.stats.requests;
+export async function crawlSite(realFetcher: PoliteFetcher, website: string, country: CountryCode = "US"): Promise<SiteResult> {
+  // count THIS site's requests only (the fetcher is shared, so its global counter also includes sites crawled at the same time)
+  let own = 0;
+  const fetcher = { get: (u: string) => { own++; return realFetcher.get(u); } };
   const done = (outcome: SiteOutcome, detail0: string | null, pages: PageFacts[] = [], people: PersonFact[] = []): SiteResult => ({
-    website, outcome, detail: detail0 ?? note, pages, people, requests: fetcher.stats.requests - before,
+    website, outcome, detail: detail0 ?? note, pages, people, requests: own,
   });
 
   let home = await fetcher.get(website);

@@ -80,3 +80,40 @@ describe("cities", () => {
   });
   it("slugs", () => expect(slugify("San Antonio")).toBe("san-antonio"));
 });
+
+// ---------- Milestone 7: road-name variants count as the same address ----------
+import { sameStreetSameCity, streetsMatch } from "@/pipeline/crawl/apply";
+const same = (a: string, b: string) => streetsMatch(normalizeStreet(a)!, normalizeStreet(b)!);
+
+describe("address matcher: road variants", () => {
+  it("Hwy / TX / State Hwy / State Highway", () => {
+    expect(same("3101 Hwy 71 E, Ste 100", "3101 TX-71, Ste 100")).toBe(true);
+    expect(same("3101 State Highway 71", "3101 TX-71")).toBe(true);
+    expect(same("3101 State Hwy 71", "3101 Hwy 71")).toBe(true);
+    expect(same("14267 US Hwy 190W", "14267 US-190")).toBe(true);
+  });
+  it("St / Saint", () => expect(same("14811 St Marys Ln Ste 173", "14811 Saint Marys Ln")).toBe(true));
+  it("Parkrow / Park Row spacing", () => expect(same("2733 W Parkrow Dr.", "2733 W Park Row Dr")).toBe(true));
+  it("Rd / Road", () => expect(same("9922 Fry Road", "9922 Fry Rd")).toBe(true));
+  it("Ste / Suite / # / Office", () => {
+    expect(same("10611 Garland Rd Suite 210", "10611 Garland Rd Ste 210")).toBe(true);
+    expect(same("10611 Garland Rd #210", "10611 Garland Rd Ste 210")).toBe(true);
+    expect(same("12111 Frankford Ave. Suite 105 & 106", "12111 Frankford Ave Office 105")).toBe(true);
+  });
+  it("FM / Farm to Market Road and RR / Ranch Road", () => {
+    expect(same("2100 Farm to Market Road 1189", "2100 FM 1189")).toBe(true);
+    expect(same("28515 Ranch Road 12", "28515 RR 12")).toBe(true);
+    expect(same("28515 Ranch Rd", "28515 Ranch Road 12")).toBe(true); // the earlier Glow 892 case still holds
+  });
+  it("different roads, numbers or streets still differ", () => {
+    expect(same("3101 Hwy 71", "3101 Hwy 290")).toBe(false);
+    expect(same("123 N Main St", "125 N Main St")).toBe(false);
+    expect(same("100 Oak St", "100 Elm St")).toBe(false);
+    expect(same("100 Congress Ave", "100 Congress Blvd")).toBe(false);
+  });
+  it("same street in the same city matches even when the postcodes differ", () => {
+    expect(sameStreetSameCity("9922 Fry Rd", "Cypress", "9922 Fry Rd.", "Cypress")).toBe(true);
+    expect(sameStreetSameCity("9922 Fry Rd", "Cypress", "9922 Fry Rd", "Katy")).toBe(false);
+    expect(sameStreetSameCity("9922 Fry Rd", null, "9922 Fry Rd", null)).toBe(false);
+  });
+});

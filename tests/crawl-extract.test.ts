@@ -98,3 +98,48 @@ describe("addresses with unit parts between street and city", () => {
     expect(f.addresses[0]).toMatchObject({ street: "2525 Wallingwood Dr", city: "Austin", state: "TX", postal: "78746" });
   });
 });
+
+// ---------- Milestone 7 fixes ----------
+import { cleanStreet, decodeEntities } from "@/pipeline/crawl/extract";
+const streets = (body: string) => extractPage(`<html><body><p>${body}</p></body></html>`, "https://x.test/", "US").addresses.map((a) => a.street);
+
+describe("a stray number glued in front of the street is dropped", () => {
+  it("'2440 430 E Lamar Blvd Ste 116, Austin, TX 78752' -> the street starts at 430", () => {
+    expect(streets("Visit 2440 430 E Lamar Blvd Ste 116, Austin, TX 78752")).toEqual(["430 E Lamar Blvd Ste 116"]);
+  });
+  it("'2 190 North Main Drive' and '8551 4613-A Bee Cave Rd Unit 101' too", () => {
+    expect(streets("2 190 North Main Drive, Keller, TX 76248")).toEqual(["190 North Main Drive"]);
+    expect(streets("8551 4613-A Bee Cave Rd, Austin, TX 78746")).toEqual(["4613-A Bee Cave Rd"]);
+  });
+  it("a six-digit 'street number' is not an address at all (missing beats wrong)", () => {
+    expect(streets("877924 Preston Road, Frisco, TX 75034")).toEqual([]);
+  });
+  it("real numbers are kept: ordinals, highway numbers, a lone street number", () => {
+    expect(streets("100 5th Ave, Austin, TX 78701")).toEqual(["100 5th Ave"]);
+    expect(streets("12345 FM 1960 Rd, Houston, TX 77065")).toEqual(["12345 FM 1960 Rd"]);
+    expect(streets("9899 E Bankhead Hwy, Weatherford, TX 76087")).toEqual(["9899 E Bankhead Hwy"]);
+  });
+});
+
+describe("page text inside an address", () => {
+  it("'99 Shop now Find UsKaty Med Tech Spa25145 Star Ln' -> '25145 Star Ln'", () => {
+    expect(streets("99 Shop now Find UsKaty Med Tech Spa25145 Star Ln, Katy, TX 77494")).toEqual(["25145 Star Ln"]);
+  });
+  it("'5 PM BOOK NOW Location 1919 Oakwell Farms Pkwy' -> '1919 Oakwell Farms Pkwy'", () => {
+    expect(streets("Open until 5 PM BOOK NOW Location 1919 Oakwell Farms Pkwy, San Antonio, TX 78218")).toEqual(["1919 Oakwell Farms Pkwy"]);
+  });
+  it("text with no street at all gives no address, and 'Suite 272' alone is not a street", () => {
+    expect(cleanStreet("1000 Suite 272")).toBeNull();
+    expect(cleanStreet("5 PM BOOK NOW Location Oakwell Farms")).toBeNull();
+  });
+});
+
+describe("HTML entities in names", () => {
+  it("'&amp;' in JSON-LD is decoded ('Amani Health &amp; Wellness')", () => {
+    const f = extractPage(`<html><head><script type="application/ld+json">{"@type":"MedicalBusiness","name":"Amani Health &amp; Wellness"}</script></head><body></body></html>`, "https://x.test/", "US");
+    expect(f.schemaNames).toEqual(["Amani Health & Wellness"]);
+  });
+  it("decodeEntities: named, numeric, double-encoded; unknown entities stay as written", () => {
+    expect(decodeEntities("A &amp; B &#38; C &#x26; D &amp;amp; E &nope;")).toBe("A & B & C & D & E &nope;");
+  });
+});

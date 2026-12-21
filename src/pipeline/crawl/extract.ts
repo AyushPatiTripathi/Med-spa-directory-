@@ -72,6 +72,23 @@ function decodeCf(hex: string): string | null {
   } catch { return null; }
 }
 
+
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", eacute: "é" };
+/** Decode HTML entities left in text (JSON-LD is read raw, so "&amp;" arrives as written). Runs twice for "&amp;amp;". */
+export function decodeEntities(v: string): string {
+  const once = (x: string) => x
+    .replace(/&#(\d{1,6});/g, (_, n: string) => String.fromCodePoint(Math.min(Number(n), 0x10ffff)))
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_, n: string) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff)))
+    .replace(/&([a-z]+);/gi, (m, n: string) => NAMED[n.toLowerCase()] ?? m);
+  return once(once(v));
+}
+function decodeDeep(v: unknown): unknown {
+  if (typeof v === "string") return decodeEntities(v);
+  if (Array.isArray(v)) return v.map(decodeDeep);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, decodeDeep(x)]));
+  return v;
+}
+
 function asArray<T>(v: T | T[] | undefined | null): T[] { return v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]; }
 
 function jsonLdNodes($: cheerio.CheerioAPI): Record<string, unknown>[] {
@@ -85,7 +102,7 @@ function jsonLdNodes($: cheerio.CheerioAPI): Record<string, unknown>[] {
     }
   };
   $('script[type="application/ld+json"]').each((_, el) => {
-    try { walk(JSON.parse($(el).contents().text())); } catch { /* malformed JSON-LD is ignored */ }
+    try { walk(decodeDeep(JSON.parse($(el).contents().text()))); } catch { /* malformed JSON-LD is ignored */ }
   });
   return out;
 }
@@ -93,10 +110,36 @@ const typeOf = (n: Record<string, unknown>) => asArray(n["@type"] as string | st
 const BUSINESS_TYPE = /(LocalBusiness|MedicalBusiness|MedicalClinic|HealthAndBeautyBusiness|DaySpa|BeautySalon|Physician|Dermatology|Organization|Store|Hospital|HealthClub)/;
 
 const UNIT_PART = String.raw`(?:,\s*(?:[Bb]ldg|[Bb]uilding|BLDG|BUILDING|[Ss]uite|SUITE|[Ss]te|STE|[Uu]nit|UNIT|[Ff]loor|FLOOR|[Ff]l|[Aa]pt|APT|[Rr]oom|[Rr]m|#)\.?\s*#?[A-Za-z0-9-]{1,8})*`;
-const US_ADDR = new RegExp(String.raw`(\d{1,6}\s+[A-Za-z0-9.'#&\-\s]{3,70}?)${UNIT_PART}[,\s]+([A-Za-z.'\-\s]{2,30}?)[,\s]+([A-Z]{2})[,\s]+(\d{5})(?:-\d{4})?`, "g");
+// a street number has at most 5 digits and does not start in the middle of a longer number or word
+const US_ADDR = new RegExp(String.raw`(?<![\dA-Za-z])(\d{1,5}[A-Za-z]?(?:-[A-Za-z0-9]{1,3})?\s+[A-Za-z0-9.'#&\-\s]{3,70}?)${UNIT_PART}[,\s]+([A-Za-z.'\-\s]{2,30}?)[,\s]+([A-Z]{2})[,\s]+(\d{5})(?:-\d{4})?`, "g");
 
 /** A street found in free text must contain a street-type word, so "402 Flower Mound" is not read as a street. */
-const STREET_WORD = /\b(st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|hwy|highway|pkwy|parkway|way|ct|court|cir|circle|pl|place|trl|trail|expy|expressway|fwy|freeway|loop|pike|plaza|plz|sq|square|terrace|ter|row|run|crossing|xing|bend|pass|path|park|ridge|center|suite|ste)\b|\bUS\b|\bFM\s*\d|\bRR\s*\d|\bhighway\b/i;
+const STREET_TYPE = /\b(st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|hwy|highway|pkwy|parkway|way|ct|court|cir|circle|pl|place|trl|trail|expy|expressway|fwy|freeway|loop|pike|plaza|plz|sq|square|terrace|ter|row|run|crossing|xing|bend|pass|path|park|ridge|center)\b|\bUS[\s-]?\d|\bFM\s*\d|\bRR\s*\d|\bhighway\b/i;
+/** A number just before a road name is part of the road ("FM 1960", "Highway 290"), not a street number. */
+const ROUTE_WORD = /^(fm|rr|sh|us|tx|hwy|highway|road|rd|route|rte|i|ih|loop|state|farm|ranch|county|co|cr|spur|interstate|bypass|market)$/i;
+const PAGE_TEXT = /\b(book|shop|now|find us|call|hours?|open|follow|contact|location|appointments?|schedule|menu|login|cart|copyright)\b/i;
+
+/**
+ * The street of an address read from free text. The text before the street can leak into the match ("2440 430 E Lamar Blvd",
+ * "99 Shop now Find Us Katy Med Tech Spa 25145 Star Ln"), so the street starts at the LAST plausible street number that is
+ * followed by a street-type word. Returns null when no such start exists: a missing address is better than a wrong one.
+ */
+export function cleanStreet(raw: string): string | null {
+  // letters glued to a number ("Spa25145") are split first
+  const s = raw.replace(/([A-Za-z])(\d{3,})/g, "$1 $2").replace(/\s+/g, " ").trim().replace(/^[\s,.:|-]+/, "");
+  const starts: number[] = [];
+  for (const m of s.matchAll(/(?<![\dA-Za-z-])\d{1,5}[A-Za-z]?(?:-[A-Za-z0-9]{1,3})?(?=\s+[A-Za-z0-9])/g)) starts.push(m.index!);
+  for (let i = starts.length - 1; i >= 0; i--) {
+    const cand = s.slice(starts[i]!);
+    const before = s.slice(0, starts[i]!).trim().split(" ").pop() ?? "";
+    if (ROUTE_WORD.test(before)) continue;
+    if (!STREET_TYPE.test(cand)) continue;
+    if (PAGE_TEXT.test(cand)) continue;
+    // a street that is not the last candidate was preceded by junk; that is the point
+    return cand;
+  }
+  return null;
+}
 
 export function extractPage(html: string, url: string, country: CountryCode = "US"): PageFacts {
   const $ = cheerio.load(html);
@@ -172,8 +215,8 @@ export function extractPage(html: string, url: string, country: CountryCode = "U
   ];
   for (const t of addrTexts) {
     for (const m of t.matchAll(US_ADDR)) {
-      const street = m[1]!.trim().replace(/^[\s,.:|-]+/, "");
-      if (!/\d/.test(street) || !STREET_WORD.test(street) || seenAddr.has(street.toLowerCase())) continue;
+      const street = cleanStreet(m[1]!);
+      if (!street || seenAddr.has(street.toLowerCase())) continue;
       seenAddr.add(street.toLowerCase());
       addresses.push({ street, city: m[2]!.trim(), state: m[3]!, postal: m[4]!, raw: m[0].trim() });
     }

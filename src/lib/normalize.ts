@@ -68,14 +68,30 @@ const ABBR: Record<string, string> = {
   street: "st", avenue: "ave", boulevard: "blvd", drive: "dr", road: "rd", lane: "ln", court: "ct", highway: "hwy",
   parkway: "pkwy", place: "pl", circle: "cir", north: "n", south: "s", east: "e", west: "w",
   northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw", freeway: "fwy", trail: "trl", square: "sq",
+  saint: "st", mount: "mt", fort: "ft",
 };
-const UNIT = /\b(?:ste|suite|unit|apt|apartment|bldg|building|fl|floor|rm|room)\s*[\w-]+\b|#\s*[\w-]+/g;
+const UNIT = /\b(?:ste|suite|unit|apt|apartment|bldg|building|fl|floor|rm|room|office|ofc)\s*[\w-]+\b|#\s*[\w-]+/g;
+
+/**
+ * Road names that are written several ways for the same road, rewritten to one form BEFORE punctuation is stripped:
+ * "Hwy 71", "TX-71", "State Hwy 71", "State Highway 71" -> "hwy 71"; "US-190" / "US Hwy 190" -> "us hwy 190";
+ * "FM 1189" / "Farm to Market Road 1189" -> "fm 1189"; "RR 620" / "Ranch Road 620" -> "ranch rd 620".
+ */
+function canonicalRoads(s: string): string {
+  return s
+    .replace(/\b(?:u\.?\s?s\.?)(?:\s*(?:hwy|highway))?[\s.-]*(?=\d)/g, "us hwy ")
+    .replace(/\b(?:(?:texas\s+)?state\s+(?:hwy|highway)|tx|texas|sh|st\s+hwy|hwy|highway)\.?[\s-]*(?=\d)/g, "hwy ")
+    .replace(/\b(?:farm[\s-]+to[\s-]+market(?:\s+(?:road|rd))?|f\.?m\.?)[\s.-]*(?=\d)/g, "fm ")
+    .replace(/\b(?:ranch(?:\s+(?:road|rd))?|r\.?r\.?)[\s.-]*(?=\d)/g, "ranch rd ")
+    .replace(/(\d)\s?([nsew])\b(?!\s*[a-z]{2,})/g, "$1 $2"); // "190W" -> "190 w"
+}
 
 /** Street part of an address in a comparable form, units removed. Null when there is no street number. */
 export function normalizeStreet(freeform: string | null | undefined): string | null {
   if (!freeform) return null;
   let s = freeform.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-  s = (s.split(",")[0] ?? s).replace(UNIT, " ").replace(/[^a-z0-9 ]/g, " ");
+  s = (s.split(",")[0] ?? s).replace(UNIT, " ");
+  s = canonicalRoads(s).replace(/[^a-z0-9 ]/g, " ");
   const out = s
     .split(/\s+/)
     .filter(Boolean)
