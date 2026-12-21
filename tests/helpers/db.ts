@@ -4,7 +4,9 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { createDb } from "@/db/client";
 
-export const hasDb = Boolean(process.env.DATABASE_URL_DIRECT);
+/** Scratch databases are created and dropped, so only ever on a local server (never on a hosted database such as Neon). */
+const localHost = (() => { try { return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(new URL(process.env.DATABASE_URL_DIRECT ?? "").hostname); } catch { return false; } })();
+export const hasDb = Boolean(process.env.DATABASE_URL_DIRECT) && localHost;
 
 function withDb(url: string, name: string) {
   const u = new URL(url);
