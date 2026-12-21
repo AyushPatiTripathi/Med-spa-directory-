@@ -6,3 +6,22 @@ node_modules/
 .data/
 *.tsbuildinfo
 next-env.d.ts
+
+# --- secrets and local config (only .env.example is tracked)
+.env.backup*
+.probe*
+*.pem
+*.key
+
+# --- data that must never be pushed: database dumps/exports, business-data CSVs, logs
+.data/
+dump/
+*.ndjson
+*.dump
+*.sql.gz
+*.bak
+*.csv
+*.log
+*.duckdb
+*.parquet
+!tests/fixtures/*.parquet
