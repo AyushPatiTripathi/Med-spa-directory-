@@ -118,10 +118,12 @@ export async function manualEdit(db: Db, t: EditTarget, entityId: number, raw: s
 }
 
 /** Hide (never delete) a business, contact, person or social link. The hidden flag is a locked manual value too. */
-export async function setHidden(db: Db, entityType: "business" | "contact_point" | "person" | "social_link", entityId: number, hidden: boolean): Promise<Ok | Fail> {
+export async function setHidden(db: Db, entityType: "business" | "contact_point" | "person" | "social_link", entityId: number, hidden: boolean, reason?: string): Promise<Ok | Fail> {
   return db.transaction(async (tx) => {
     if (entityType === "business") await tx.update(businesses).set({ isHidden: hidden, updatedAt: new Date() }).where(eq(businesses.id, entityId));
     await recordObservation(tx as unknown as Db, { entityType, entityId, field: "hidden", value: hidden ? "true" : "false", source: "manual", status: "manual" });
+    // why it was hidden, kept next to the flag (history is kept when it is restored or hidden again for another reason)
+    if (reason?.trim()) await recordObservation(tx as unknown as Db, { entityType, entityId, field: "hidden_reason", value: hidden ? reason.trim() : null, source: "manual", status: "manual" });
     return { ok: true as const };
   });
 }
